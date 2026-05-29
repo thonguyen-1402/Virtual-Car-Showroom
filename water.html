@@ -1,0 +1,642 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Audio Reactive Water</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Space+Mono:wght@400;700&family=DM+Sans:wght@300;400;500&display=swap" rel="stylesheet">
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+  :root {
+    --bg:        #020b14;
+    --accent:    #00c8ff;
+    --muted:     rgba(0,180,255,0.35);
+    --border:    rgba(0,180,255,0.12);
+    --font-mono: 'Space Mono', monospace;
+    --font-sans: 'DM Sans', sans-serif;
+  }
+
+  html, body {
+    width: 100%; height: 100%;
+    background: var(--bg);
+    font-family: var(--font-sans);
+    overflow: hidden;
+    user-select: none;
+  }
+
+  /* ── Layout: canvas chiếm toàn bộ, footer nhỏ gọn ── */
+  #root {
+    display: grid;
+    grid-template-rows: 1fr 64px;
+    width: 100%; height: 100%;
+  }
+
+  /* ── Canvas area ─────────────────────────────────── */
+  #canvas-area { position: relative; overflow: hidden; }
+  #wc    { display: block; width: 100%; height: 100%; }
+  #stars { position: absolute; inset: 0; pointer-events: none; opacity: 0.4; }
+
+  /* EQ bars */
+  #eq-overlay {
+    position: absolute;
+    bottom: 0; left: 0; right: 0;
+    height: 55px;
+    display: flex; align-items: flex-end;
+    gap: 2px; padding: 0 16px;
+    pointer-events: none;
+    opacity: 0; transition: opacity 0.4s;
+  }
+  #eq-overlay.visible { opacity: 1; }
+  .eq-bar {
+    flex: 1; background: rgba(0,200,255,0.12);
+    border-radius: 2px 2px 0 0;
+    transition: height 0.04s linear;
+    min-height: 1px;
+  }
+
+  /* Freq line */
+  #freq-line {
+    position: absolute; bottom: 0; left: 0;
+    height: 2px; background: var(--accent);
+    transition: width 0.1s, background 0.2s;
+    pointer-events: none; opacity: 0.6;
+  }
+
+  /* Start overlay */
+  #splash-overlay {
+    position: absolute; inset: 0;
+    display: flex; flex-direction: column;
+    align-items: center; justify-content: center;
+    gap: 14px;
+    background: rgba(2,11,20,0.88);
+    backdrop-filter: blur(6px);
+    transition: opacity 0.6s;
+    z-index: 5;
+  }
+  #splash-overlay.gone { opacity: 0; pointer-events: none; }
+  .splash-icon {
+    width: 68px; height: 68px;
+    border-radius: 50%;
+    border: 1px solid rgba(0,200,255,0.25);
+    display: flex; align-items: center; justify-content: center;
+    animation: breathe 3s ease-in-out infinite;
+  }
+  @keyframes breathe {
+    0%,100% { box-shadow: 0 0 0 0 rgba(0,200,255,0.2); }
+    50%      { box-shadow: 0 0 0 18px rgba(0,200,255,0); }
+  }
+  .splash-icon svg { width: 30px; height: 30px; fill: none; stroke: var(--accent); stroke-width: 1.5; }
+  .splash-title {
+    font-family: var(--font-mono); font-size: 11px;
+    letter-spacing: 5px; color: var(--accent);
+    text-transform: uppercase;
+  }
+  .splash-sub {
+    font-size: 12px; color: var(--muted);
+    letter-spacing: 1px; text-align: center; line-height: 2;
+  }
+
+  /* ── Footer ─────────────────────────────────────── */
+  #controls {
+    display: flex; align-items: center;
+    justify-content: space-between;
+    padding: 0 24px;
+    border-top: 1px solid var(--border);
+    background: rgba(2,11,20,0.96);
+  }
+
+  /* Stats */
+  #stat-row {
+    display: flex; gap: 28px;
+    font-family: var(--font-mono); font-size: 10px;
+  }
+  .stat-item { display: flex; flex-direction: column; gap: 2px; }
+  .stat-label { color: var(--muted); letter-spacing: 2px; font-size: 8px; }
+  .stat-val   { color: var(--accent); font-weight: 700; font-size: 12px; }
+
+  /* Mic button */
+  #mic-btn {
+    font-family: var(--font-mono);
+    font-size: 10px; letter-spacing: 3px;
+    padding: 9px 26px;
+    background: transparent;
+    border: 1px solid rgba(0,200,255,0.3);
+    color: var(--accent);
+    cursor: pointer;
+    border-radius: 2px;
+    transition: all 0.2s;
+    text-transform: uppercase;
+  }
+  #mic-btn:hover  { background: rgba(0,200,255,0.08); border-color: var(--accent); }
+  #mic-btn.active {
+    background: rgba(0,200,255,0.12);
+    border-color: var(--accent);
+    animation: mic-pulse 2s ease-in-out infinite;
+  }
+  @keyframes mic-pulse {
+    0%,100% { box-shadow: 0 0 0 0 rgba(0,200,255,0.3); }
+    50%      { box-shadow: 0 0 0 8px rgba(0,200,255,0); }
+  }
+
+  /* Settings sliders */
+  #settings { display: flex; gap: 18px; align-items: center; }
+  .ctrl-group { display: flex; flex-direction: column; gap: 4px; }
+  .ctrl-label {
+    font-family: var(--font-mono); font-size: 8px;
+    letter-spacing: 2px; color: var(--muted);
+  }
+  input[type=range] {
+    -webkit-appearance: none; appearance: none;
+    width: 72px; height: 2px;
+    background: rgba(0,200,255,0.18);
+    outline: none; border-radius: 2px; cursor: pointer;
+  }
+  input[type=range]::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    width: 10px; height: 10px;
+    border-radius: 50%; background: var(--accent); cursor: pointer;
+  }
+</style>
+</head>
+<body>
+<div id="root">
+
+  <section id="canvas-area">
+    <canvas id="wc"></canvas>
+    <canvas id="stars"></canvas>
+    <div id="eq-overlay"></div>
+    <div id="freq-line"></div>
+
+    <div id="splash-overlay">
+      <div class="splash-icon">
+        <svg viewBox="0 0 24 24"><path d="M12 2C12 2 5 9 5 14a7 7 0 0014 0C19 9 12 2 12 2z"/></svg>
+      </div>
+      <div class="splash-title">Audio Reactive Water</div>
+      <div class="splash-sub">
+        Nhấn nút bên dưới để bắt đầu<br>
+        Cho phép truy cập Microphone<br>
+        Nói · Hát · Vỗ tay — sóng sẽ phản ứng
+      </div>
+    </div>
+  </section>
+
+  <footer id="controls">
+
+    <div id="stat-row">
+      <div class="stat-item">
+        <span class="stat-label">FREQUENCY</span>
+        <span class="stat-val" id="sv-freq">— Hz</span>
+      </div>
+      <div class="stat-item">
+        <span class="stat-label">AMPLITUDE</span>
+        <span class="stat-val" id="sv-amp">0.00</span>
+      </div>
+      <div class="stat-item">
+        <span class="stat-label">DROPS</span>
+        <span class="stat-val" id="sv-drops">0</span>
+      </div>
+    </div>
+
+    <button id="mic-btn" onclick="toggleMic()">▶ Bật Microphone</button>
+
+    <div id="settings">
+      <div class="ctrl-group">
+        <label class="ctrl-label">TENSION</label>
+        <input type="range" min="0.01" max="0.12" step="0.001" value="0.035"
+               oninput="TENSION=+this.value">
+      </div>
+      <div class="ctrl-group">
+        <label class="ctrl-label">DAMPING</label>
+        <input type="range" min="0.005" max="0.08" step="0.001" value="0.028"
+               oninput="DAMPING=+this.value">
+      </div>
+      <div class="ctrl-group">
+        <label class="ctrl-label">SPREAD</label>
+        <input type="range" min="0.005" max="0.08" step="0.001" value="0.025"
+               oninput="SPREAD=+this.value">
+      </div>
+    </div>
+
+  </footer>
+</div>
+
+<script>
+// ═══════════════════════════════════════════════════
+//  CONFIG
+// ═══════════════════════════════════════════════════
+const NK          = 220;
+const EQ_BARS     = 64;
+const SPREAD_PASSES = 10;
+let TENSION = 0.035;
+let DAMPING = 0.028;
+let SPREAD  = 0.025;
+
+// ═══════════════════════════════════════════════════
+//  STATE
+// ═══════════════════════════════════════════════════
+const canvas = document.getElementById('wc');
+const ctx    = canvas.getContext('2d');
+const starC  = document.getElementById('stars');
+const starX  = starC.getContext('2d');
+
+let W, H, baseY;
+let spring = new Float32Array(NK);
+let vel    = new Float32Array(NK);
+let surfX  = new Float32Array(NK);
+
+let drops   = [];
+let ripples = [];
+let bubbles = [];
+let stars   = [];
+
+let running    = false;
+let time       = 0;
+let dropTimer  = 0;
+let totalDrops = 0;
+
+let audioCtx, analyser, dataArray, micStream;
+let bassLvl=0, midLvl=0, trebleLvl=0, totalLvl=0, domFreq=0;
+
+const eqEl   = document.getElementById('eq-overlay');
+const eqBars = [];
+
+// ═══════════════════════════════════════════════════
+//  INIT
+// ═══════════════════════════════════════════════════
+function resize() {
+  const area = document.getElementById('canvas-area');
+  W = area.offsetWidth; H = area.offsetHeight;
+  canvas.width = W; canvas.height = H;
+  starC.width  = W; starC.height  = H;
+  baseY = H * 0.6;
+  for (let i = 0; i < NK; i++) {
+    surfX[i] = i * W / (NK - 1);
+    spring[i] = 0; vel[i] = 0;
+  }
+  buildStars(); drawStars();
+}
+
+function buildEQ() {
+  eqEl.innerHTML = ''; eqBars.length = 0;
+  for (let i = 0; i < EQ_BARS; i++) {
+    const b = document.createElement('div');
+    b.className = 'eq-bar';
+    eqEl.appendChild(b); eqBars.push(b);
+  }
+}
+
+function buildStars() {
+  stars = [];
+  const n = Math.floor(W * H / 4800);
+  for (let i = 0; i < n; i++)
+    stars.push({ x: Math.random()*W, y: Math.random()*baseY*0.92,
+                 r: Math.random()*1.2+0.2, a: Math.random()*0.55+0.1,
+                 tw: Math.random()*Math.PI*2 });
+}
+function drawStars() {
+  starX.clearRect(0,0,W,H);
+  stars.forEach(s => {
+    starX.fillStyle = `rgba(180,220,255,${s.a*(0.6+0.4*Math.sin(s.tw))})`;
+    starX.beginPath(); starX.arc(s.x, s.y, s.r, 0, Math.PI*2); starX.fill();
+  });
+}
+
+// ═══════════════════════════════════════════════════
+//  WATER PHYSICS
+// ═══════════════════════════════════════════════════
+function tickWater() {
+  for (let i = 0; i < NK; i++) {
+    const acc = -TENSION * spring[i] - DAMPING * vel[i];
+    vel[i] += acc; spring[i] += vel[i];
+  }
+  for (let pass = 0; pass < SPREAD_PASSES; pass++) {
+    const ld = new Float32Array(NK), rd = new Float32Array(NK);
+    for (let i = 0; i < NK; i++) {
+      if (i > 0)    { ld[i] = SPREAD*(spring[i]-spring[i-1]); vel[i-1] += ld[i]; }
+      if (i < NK-1) { rd[i] = SPREAD*(spring[i]-spring[i+1]); vel[i+1] += rd[i]; }
+    }
+    for (let i = 0; i < NK; i++) {
+      if (i > 0)    spring[i-1] += ld[i];
+      if (i < NK-1) spring[i+1] += rd[i];
+    }
+  }
+}
+
+function surfY(i) { return baseY + spring[i]; }
+
+function disturbAt(xPx, force, radius=5) {
+  const ci = Math.round(xPx / W * (NK-1));
+  for (let d = -radius; d <= radius; d++) {
+    const k = ci + d;
+    if (k < 0 || k >= NK) continue;
+    vel[k] += force * (1 - Math.abs(d)/(radius+1));
+  }
+}
+
+// ═══════════════════════════════════════════════════
+//  OBJECTS
+// ═══════════════════════════════════════════════════
+function spawnDrop(x, r, speed, color) {
+  drops.push({ x, y:-r*2, vy:speed, r, color, alpha:1, inWater:false, splashed:false });
+  totalDrops++;
+  document.getElementById('sv-drops').textContent = totalDrops;
+}
+function spawnRipple(x, y, maxR, color) {
+  ripples.push({ x, y, r:2, maxR, alpha:0.7, color });
+}
+function spawnBubble(x, y) {
+  bubbles.push({ x:x+(Math.random()-.5)*20, y,
+    vy:-(Math.random()*.8+.3), r:Math.random()*3+1, alpha:.4+Math.random()*.3 });
+}
+
+function updateObjects() {
+  for (const d of drops) {
+    if (!d.inWater) {
+      d.y += d.vy; d.vy += 0.4;
+      const sy = surfY(Math.round(d.x/W*(NK-1)));
+      if (d.y+d.r >= sy && !d.splashed) {
+        d.splashed = true; d.inWater = true;
+        disturbAt(d.x, -(d.vy*d.r*0.55), Math.ceil(d.r*1.2));
+        spawnRipple(d.x, sy, d.r*8+30, d.color);
+        for (let b=0; b<6; b++) spawnBubble(d.x, sy);
+      }
+    } else { d.alpha -= 0.025; }
+  }
+  drops = drops.filter(d => d.alpha > 0);
+
+  for (const r of ripples) {
+    r.r += (r.maxR - r.r) * 0.08; r.alpha -= 0.012;
+  }
+  ripples = ripples.filter(r => r.alpha > 0 && r.r < r.maxR*1.05);
+
+  for (const b of bubbles) {
+    b.y += b.vy; b.x += Math.sin(time*.05+b.y*.1)*.3; b.alpha -= 0.008;
+  }
+  bubbles = bubbles.filter(b => b.alpha > 0 && b.y > -10);
+}
+
+// ═══════════════════════════════════════════════════
+//  AUDIO
+// ═══════════════════════════════════════════════════
+function analyzeAudio() {
+  if (!analyser) return;
+  analyser.getByteFrequencyData(dataArray);
+
+  const len = dataArray.length;
+  const bw  = audioCtx.sampleRate / 2 / len;
+  const bassEnd = Math.floor(250/bw);
+  const midEnd  = Math.floor(2000/bw);
+
+  let bS=0, mS=0, tS=0;
+  for (let i=0;       i<bassEnd; i++) bS += dataArray[i];
+  for (let i=bassEnd; i<midEnd;  i++) mS += dataArray[i];
+  for (let i=midEnd;  i<len;     i++) tS += dataArray[i];
+
+  bassLvl   = bS / bassEnd / 255;
+  midLvl    = mS / (midEnd-bassEnd) / 255;
+  trebleLvl = tS / (len-midEnd) / 255;
+  totalLvl  = (bassLvl + midLvl + trebleLvl) / 3;
+
+  let mx=0, mi=0;
+  for (let i=0;i<len;i++) if(dataArray[i]>mx){mx=dataArray[i];mi=i;}
+  domFreq = Math.round(mi*bw);
+
+  // Update stats
+  document.getElementById('sv-freq').textContent = domFreq>20 ? domFreq+' Hz' : '— Hz';
+  document.getElementById('sv-amp').textContent  = totalLvl.toFixed(2);
+
+  // EQ bars
+  const step = Math.floor(len/EQ_BARS);
+  for (let i=0; i<EQ_BARS; i++) {
+    const v = dataArray[i*step]/255;
+    eqBars[i].style.height     = Math.round(v*52)+'px';
+    eqBars[i].style.background = `hsla(${180+i*(120/EQ_BARS)+totalLvl*60},80%,60%,${.12+v*.38})`;
+  }
+
+  // Freq line
+  const fl = document.getElementById('freq-line');
+  fl.style.width      = Math.min(100, totalLvl*400)+'%';
+  fl.style.background = `hsl(${domFreq<250?210:domFreq<2000?170:40},90%,60%)`;
+
+  // ─────────────────────────────────────────────────────────
+  // BỘ LỌC ỒN (THRESHOLD)
+  // Chỉ kích hoạt sóng nước khi âm lượng vượt mức 0.06 (6%)
+  // Nếu vẫn còn nhạy, bạn có thể tăng số này lên 0.08 hoặc 0.1
+  const THRESHOLD = 0.2; 
+  // ─────────────────────────────────────────────────────────
+
+  // Apply to water
+  if (totalLvl > THRESHOLD) {
+    if (bassLvl > THRESHOLD)
+      disturbAt(W*.1+Math.random()*W*.8, -(bassLvl*22), 10);
+    
+    if (midLvl > THRESHOLD)
+      disturbAt(W*.05+Math.random()*W*.9, -(midLvl*12), 5);
+    
+    if (trebleLvl > THRESHOLD) {
+      const n = Math.min(Math.ceil(trebleLvl*120), 8);
+      for (let i=0; i<n; i++)
+        disturbAt(Math.random()*W, -(trebleLvl*18), 2);
+    }
+  }
+
+  // Drops
+  dropTimer++;
+  const interval = Math.max(6, 80-totalLvl*400);
+  if (totalLvl > THRESHOLD && dropTimer > interval) {
+    dropTimer = 0;
+    const hue2 = domFreq<250 ? 210 : domFreq<2000 ? 175 : 45;
+    spawnDrop(
+      W*.05+Math.random()*W*.9,
+      3+bassLvl*24+totalLvl*10,
+      1.5+trebleLvl*16+totalLvl*8,
+      `hsl(${hue2},80%,65%)`
+    );
+  }
+}
+
+// ═══════════════════════════════════════════════════
+//  RENDER
+// ═══════════════════════════════════════════════════
+function render() {
+  ctx.clearRect(0,0,W,H);
+
+  // Sky
+  const sky = ctx.createLinearGradient(0,0,0,baseY);
+  sky.addColorStop(0,   '#020b14');
+  sky.addColorStop(0.7, '#031220');
+  sky.addColorStop(1,   '#041828');
+  ctx.fillStyle = sky; ctx.fillRect(0,0,W,baseY+40);
+
+  // Moon
+  const mx=W*.82, my=H*.18, mr=28;
+  const mg = ctx.createRadialGradient(mx,my,mr*.3,mx,my,mr*3);
+  mg.addColorStop(0,'rgba(200,230,255,0.12)'); mg.addColorStop(1,'rgba(0,0,0,0)');
+  ctx.fillStyle=mg; ctx.beginPath(); ctx.arc(mx,my,mr*3,0,Math.PI*2); ctx.fill();
+  ctx.fillStyle='#d0e8ff'; ctx.beginPath(); ctx.arc(mx,my,mr,0,Math.PI*2); ctx.fill();
+
+  // Moon reflection
+  const rg = ctx.createLinearGradient(mx,baseY,mx,baseY+80);
+  rg.addColorStop(0,'rgba(200,225,255,0.15)'); rg.addColorStop(1,'rgba(0,0,0,0)');
+  ctx.fillStyle=rg; ctx.fillRect(mx-18,baseY,36,80);
+
+  // Water hue based on frequency
+  let wHue = 210;
+  if (running) {
+    wHue = domFreq<250 ? 210 : domFreq<1000 ? 185 : domFreq<3000 ? 160 : 40;
+  }
+  const bright = running ? Math.min(1, totalLvl*3) : 0;
+
+  // Water body
+  ctx.beginPath();
+  ctx.moveTo(0,H); ctx.lineTo(0,surfY(0));
+  for (let i=1; i<NK; i++) {
+    const px=surfX[i-1],py=surfY(i-1),nx=surfX[i],ny=surfY(i);
+    ctx.quadraticCurveTo(px,py,(px+nx)/2,(py+ny)/2);
+  }
+  ctx.lineTo(W,surfY(NK-1)); ctx.lineTo(W,H); ctx.closePath();
+
+  const wg = ctx.createLinearGradient(0,baseY-50,0,H);
+  wg.addColorStop(0,  `hsla(${wHue},${75+bright*15}%,${38+bright*18}%,0.92)`);
+  wg.addColorStop(.3, `hsla(${wHue},${70+bright*10}%,${22+bright*8}%,0.96)`);
+  wg.addColorStop(.8, `hsla(${wHue+15},65%,${10+bright*4}%,1)`);
+  wg.addColorStop(1,  `hsla(${wHue+20},60%,6%,1)`);
+  ctx.fillStyle=wg; ctx.fill();
+
+  // Surface glow line
+  function drawSurface(lw, alpha, blur) {
+    ctx.beginPath(); ctx.moveTo(0,surfY(0));
+    for (let i=1;i<NK;i++){
+      const px=surfX[i-1],py=surfY(i-1),nx=surfX[i],ny=surfY(i);
+      ctx.quadraticCurveTo(px,py,(px+nx)/2,(py+ny)/2);
+    }
+    ctx.lineTo(W,surfY(NK-1));
+    ctx.strokeStyle=`hsla(${wHue},90%,${70+bright*20}%,${alpha})`;
+    ctx.lineWidth=lw; ctx.shadowBlur=blur;
+    ctx.shadowColor=`hsla(${wHue},90%,70%,0.5)`;
+    ctx.stroke(); ctx.shadowBlur=0;
+  }
+  drawSurface(1.5+bright*2.5, 0.6+bright*0.3, 8+bright*16);
+  drawSurface(4, bright*0.22, 20);
+
+  // Ripples
+  for (const r of ripples) {
+    ctx.beginPath();
+    ctx.ellipse(r.x,r.y,r.r,r.r*.25,0,0,Math.PI*2);
+    ctx.strokeStyle=`rgba(100,210,255,${r.alpha*.6})`;
+    ctx.lineWidth=1.5; ctx.stroke();
+  }
+
+  // Bubbles
+  for (const b of bubbles) {
+    ctx.beginPath(); ctx.arc(b.x,b.y,b.r,0,Math.PI*2);
+    ctx.strokeStyle=`rgba(150,220,255,${b.alpha})`;
+    ctx.lineWidth=0.8; ctx.stroke();
+  }
+
+  // Drops
+  for (const d of drops) {
+    ctx.globalAlpha=d.alpha;
+    const dg=ctx.createRadialGradient(d.x,d.y-d.r*.3,0,d.x,d.y,d.r);
+    dg.addColorStop(0,'rgba(255,255,255,0.95)');
+    dg.addColorStop(.4,d.color);
+    dg.addColorStop(1,'rgba(0,30,80,0.4)');
+    ctx.fillStyle=dg;
+    ctx.shadowBlur=10; ctx.shadowColor=d.color;
+    ctx.save(); ctx.translate(d.x,d.y); ctx.scale(.7,1);
+    ctx.beginPath(); ctx.arc(0,0,d.r,0,Math.PI*2); ctx.restore();
+    ctx.fill(); ctx.shadowBlur=0; ctx.globalAlpha=1;
+  }
+
+  // Caustics
+  if (bright > 0.1) {
+    for (let i=0;i<8;i++) {
+      const cx=((i*137+time*.4)%W), cy=baseY+20+((i*73+time*.2)%(H-baseY-40));
+      ctx.fillStyle=`rgba(0,200,255,${bright*.04})`;
+      ctx.beginPath();
+      ctx.ellipse(cx,cy,15+Math.random()*10,5+Math.random()*4,Math.random()*Math.PI,0,Math.PI*2);
+      ctx.fill();
+    }
+  }
+}
+
+// ═══════════════════════════════════════════════════
+//  LOOP
+// ═══════════════════════════════════════════════════
+function loop() {
+  time++;
+  if (time%120===0) { stars.forEach(s=>s.tw+=.3); drawStars(); }
+  if (running) analyzeAudio();
+  tickWater();
+  updateObjects();
+  render();
+  requestAnimationFrame(loop);
+}
+
+// ═══════════════════════════════════════════════════
+//  MIC
+// ═══════════════════════════════════════════════════
+async function toggleMic() {
+  const btn = document.getElementById('mic-btn');
+  if (running) {
+    running = false;
+    if (micStream) micStream.getTracks().forEach(t=>t.stop());
+    if (audioCtx)  audioCtx.close();
+    analyser=null; dataArray=null;
+    btn.textContent='▶ Bật Microphone'; btn.classList.remove('active');
+    document.getElementById('eq-overlay').classList.remove('visible');
+    document.getElementById('freq-line').style.width='0';
+    bassLvl=midLvl=trebleLvl=totalLvl=domFreq=0;
+    document.getElementById('sv-freq').textContent='— Hz';
+    document.getElementById('sv-amp').textContent='0.00';
+    return;
+  }
+  try {
+    // Đã bật lại các bộ lọc âm thanh của trình duyệt
+    micStream = await navigator.mediaDevices.getUserMedia({
+      audio: {
+        echoCancellation: true, 
+        noiseSuppression: true, 
+        autoGainControl: true
+      },
+      video: false
+    });
+    audioCtx = new (window.AudioContext||window.webkitAudioContext)();
+    analyser  = audioCtx.createAnalyser();
+    analyser.fftSize=2048; analyser.smoothingTimeConstant=0.78;
+    dataArray = new Uint8Array(analyser.frequencyBinCount);
+    audioCtx.createMediaStreamSource(micStream).connect(analyser);
+    running=true;
+    document.getElementById('splash-overlay').classList.add('gone');
+    document.getElementById('eq-overlay').classList.add('visible');
+    btn.textContent='■ Dừng'; btn.classList.add('active');
+  } catch(e) {
+    document.querySelector('.splash-sub').innerHTML=
+      '⚠ Không thể truy cập Microphone<br>Vui lòng cho phép trong trình duyệt';
+  }
+}
+
+// ═══════════════════════════════════════════════════
+//  IDLE WAVES
+// ═══════════════════════════════════════════════════
+function idleWave() {
+  if (!running) {
+    const t=Date.now()*.001;
+    vel[Math.floor(NK*.25)] += Math.sin(t*.7)*.5;
+    vel[Math.floor(NK*.5)]  += Math.sin(t*.5+1)*.4;
+    vel[Math.floor(NK*.75)] += Math.sin(t*.9+2)*.3;
+  }
+  setTimeout(idleWave,60);
+}
+
+// ═══════════════════════════════════════════════════
+//  BOOT
+// ═══════════════════════════════════════════════════
+window.addEventListener('resize', resize);
+window.toggleMic = toggleMic;
+resize(); buildEQ(); idleWave(); loop();
+</script>
+</body>
+</html>
